@@ -94,8 +94,6 @@ Toda la fórmula reside en un único punto en `:domain` (`RentalPricingCalculato
 - **APK AndroidTest:** `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`
 - **AAB Release:** `app/build/outputs/bundle/release/app-release.aab`
 
-> **Nota de firma:** Para publicar en Google Play Store, reemplaza `signingConfigs.getByName("debug")` en `app/build.gradle.kts` por tu keystore de producción.
-
 ## Migración rápida desde Excel
 
 1. Abre la pestaña **Flota**.
