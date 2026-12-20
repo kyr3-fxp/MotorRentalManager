@@ -21,6 +21,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -29,16 +37,26 @@ import com.motorrental.core.common.CopFormatter
 import com.motorrental.core.common.RentalTimeFormatter
 import com.motorrental.core.designsystem.theme.MotorRentalTheme
 import com.motorrental.domain.model.ReturnSummary
+import com.motorrental.domain.model.PricingBreakdown
 
 @Composable
 fun ReturnConfirmationDialog(
     summary: ReturnSummary,
     isSubmitting: Boolean,
-    onConfirm: () -> Unit,
+    onConfirm: (PricingBreakdown) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val hasExtra = summary.pricing.extraMinutes > 0
     val ext = MotorRentalTheme.extendedColors
+    var collectExtra by remember(summary) { mutableStateOf(true) }
+    var minutes by remember(summary) { mutableStateOf(summary.pricing.extraMinutes.toString()) }
+    var amount by remember(summary) { mutableStateOf(summary.pricing.additionalAmountCop.toString()) }
+    val charge = if (collectExtra) amount.toLongOrNull()?.coerceAtLeast(0L) ?: 0L else 0L
+    val editablePricing = summary.pricing.copy(
+        extraMinutes = if (collectExtra) minutes.toIntOrNull()?.coerceAtLeast(0) ?: 0 else 0,
+        additionalAmountCop = charge,
+        totalAmountCop = summary.pricing.initialAmountCop + charge,
+    )
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -87,14 +105,27 @@ fun ReturnConfirmationDialog(
                 HorizontalDivider(color = ext.cardBorder)
 
                 SummaryRow("Precio inicial", CopFormatter.formatWithCurrency(summary.pricing.initialAmountCop))
+                Text("¿Deseas cobrar el tiempo adicional?", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { collectExtra = true }) { Text(if (collectExtra) "✓ Sí, agregar excedente" else "Sí, agregar excedente") }
+                    TextButton(onClick = { collectExtra = false }) { Text(if (!collectExtra) "✓ No, omitir excedente" else "No, omitir excedente") }
+                }
+                if (collectExtra) {
+                    OutlinedTextField(value = minutes, onValueChange = { raw ->
+                        val next = raw.filter(Char::isDigit).take(5)
+                        minutes = next
+                        amount = ((next.toLongOrNull() ?: 0L) * 500L).toString()
+                    }, label = { Text("Minutos adicionales") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    OutlinedTextField(value = amount, onValueChange = { amount = it.filter(Char::isDigit).take(12) }, label = { Text("Valor excedente (COP)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                }
                 SummaryRow(
                     "Cobro adicional",
-                    CopFormatter.formatWithCurrency(summary.pricing.additionalAmountCop),
+                    CopFormatter.formatWithCurrency(charge),
                     highlight = hasExtra,
                 )
                 SummaryRow(
                     label = "TOTAL A COBRAR",
-                    value = CopFormatter.formatWithCurrency(summary.pricing.totalAmountCop),
+                    value = CopFormatter.formatWithCurrency(editablePricing.totalAmountCop),
                     bold = true,
                 )
 
@@ -109,7 +140,7 @@ fun ReturnConfirmationDialog(
         },
         confirmButton = {
             Button(
-                onClick = onConfirm,
+                onClick = { onConfirm(editablePricing) },
                 enabled = !isSubmitting,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(

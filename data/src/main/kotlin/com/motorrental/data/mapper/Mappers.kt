@@ -60,6 +60,8 @@ fun RentalEntity.toDomain(): Rental = Rental(
     roundingPolicyApplied = roundingPolicyApplied?.let {
         runCatching { RoundingPolicy.valueOf(it) }.getOrNull()
     },
+    surchargeCollected = surchargeCollected,
+    groupId = groupId,
     status = runCatching { RentalStatus.valueOf(status) }.getOrDefault(RentalStatus.ACTIVE),
 )
 

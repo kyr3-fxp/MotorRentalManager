@@ -39,6 +39,9 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -52,6 +55,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -116,6 +122,7 @@ fun DashboardScreen(
 ) {
     val ext = MotorRentalTheme.extendedColors
     val snapshot = state.snapshot
+    var showRevenue by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -218,13 +225,13 @@ fun DashboardScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Ganancias cobradas hoy",
+                                text = "Ganancias del día",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f),
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = CopFormatter.formatWithCurrency(snapshot.todayCompletedRevenueCop),
+                                text = if (showRevenue) CopFormatter.formatWithCurrency(snapshot.todayCompletedRevenueCop) else "••••••••",
                                 style = MotorRentalTheme.tabularStyle(MaterialTheme.typography.displaySmall),
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 maxLines = 1,
@@ -236,6 +243,9 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.76f),
                             )
+                        }
+                        IconButton(onClick = { showRevenue = !showRevenue }) {
+                            Icon(if (showRevenue) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = if (showRevenue) "Ocultar ganancias" else "Mostrar ganancias", tint = MaterialTheme.colorScheme.onPrimary)
                         }
                         Box(
                             modifier = Modifier

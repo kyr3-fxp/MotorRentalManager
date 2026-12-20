@@ -74,6 +74,7 @@ interface RentalDao {
             "returnedAt = :returnedAt, " +
             "extraMinutes = :extraMinutes, " +
             "additionalAmountCop = :additionalAmountCop, " +
+            "surchargeCollected = :surchargeCollected, " +
             "totalAmountCop = :totalAmountCop, " +
             "roundingPolicyApplied = :roundingPolicyApplied, " +
             "status = 'COMPLETED' " +
@@ -84,6 +85,7 @@ interface RentalDao {
         returnedAt: Long,
         extraMinutes: Int,
         additionalAmountCop: Long,
+        surchargeCollected: Boolean,
         totalAmountCop: Long,
         roundingPolicyApplied: String,
     ): Int

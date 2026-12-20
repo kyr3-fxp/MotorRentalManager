@@ -261,14 +261,14 @@ class ActiveRentalViewModel @Inject constructor(
         }
     }
 
-    fun confirmReturn() {
+    fun confirmReturn(pricing: PricingBreakdown? = null) {
         val summary = pendingSummary.value ?: return
         if (!returnMutex.tryLock()) return
 
         viewModelScope.launch {
             isSubmitting.value = true
             try {
-                when (val result = confirmReturnUseCase(rentalId, summary.returnedAt)) {
+                when (val result = confirmReturnUseCase(rentalId, summary.returnedAt, pricing)) {
                     is AppResult.Success -> {
                         pendingSummary.value = null
                         _events.tryEmit(RentalNavEvent.RentalReturned)

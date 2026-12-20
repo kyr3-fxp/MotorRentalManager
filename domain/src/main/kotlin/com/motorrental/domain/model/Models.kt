@@ -64,6 +64,8 @@ data class Rental(
     val additionalAmountCop: Long = 0L,
     val totalAmountCop: Long,
     val roundingPolicyApplied: RoundingPolicy? = null,
+    val surchargeCollected: Boolean = true,
+    val groupId: String? = null,
     val status: RentalStatus,
 ) {
     val isFinished: Boolean get() = status == RentalStatus.COMPLETED

@@ -159,6 +159,7 @@ class ConfirmReturnUseCase @Inject constructor(
     suspend operator fun invoke(
         rentalId: String,
         returnedAt: Instant = timeProvider.nowInstant(),
+        pricingOverride: PricingBreakdown? = null,
     ): AppResult<Rental> {
         val rental = rentalRepository.getRentalById(rentalId)
             ?: return AppResult.Error(AppError.NotFound("No se encontró el alquiler solicitado."))
@@ -168,13 +169,17 @@ class ConfirmReturnUseCase @Inject constructor(
         }
 
         val settings = settingsRepository.getSettings()
-        val pricing = calculator.calculateBreakdown(
+        val suggested = calculator.calculateBreakdown(
             contractedMinutes = rental.contractedMinutes,
             plannedEndAt = rental.plannedEndAt,
             returnedAt = returnedAt,
             policy = settings.roundingPolicy,
             gracePeriodMinutes = settings.gracePeriodMinutes,
         )
+        val pricing = pricingOverride?.copy(
+            initialAmountCop = rental.initialAmountCop,
+            totalAmountCop = rental.initialAmountCop + pricingOverride.additionalAmountCop,
+        ) ?: suggested
 
         val result = rentalRepository.confirmReturnTransaction(
             rentalId = rentalId,

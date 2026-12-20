@@ -46,6 +46,7 @@ data class MotorcycleEntity(
         Index(value = ["status"]),
         Index(value = ["startedAt"]),
         Index(value = ["returnedAt"]),
+        Index(value = ["groupId"]),
     ],
 )
 data class RentalEntity(
@@ -67,7 +68,29 @@ data class RentalEntity(
     val additionalAmountCop: Long = 0L,
     val totalAmountCop: Long,
     val roundingPolicyApplied: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val surchargeCollected: Boolean = true,
+    val groupId: String? = null,
     val status: String,
+)
+
+@Entity(tableName = "rental_groups", indices = [Index(value = ["startedAt"])])
+data class RentalGroupEntity(
+    @PrimaryKey val id: String,
+    val startedAt: Long,
+    val contractedMinutes: Int,
+    val plannedEndAt: Long,
+    val status: String,
+)
+
+@Entity(tableName = "rental_change_log", indices = [Index(value = ["rentalId", "changedAt"])])
+data class RentalChangeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val rentalId: String,
+    val changedAt: Long,
+    val reason: String,
+    val beforeJson: String,
+    val afterJson: String,
 )
 
 @Entity(

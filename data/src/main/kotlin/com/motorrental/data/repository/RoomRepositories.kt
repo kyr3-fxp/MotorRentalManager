@@ -228,6 +228,7 @@ class RoomRentalRepository @Inject constructor(
                 returnedAt = returnedAt.toEpochMilli(),
                 extraMinutes = pricing.extraMinutes,
                 additionalAmountCop = pricing.additionalAmountCop,
+                surchargeCollected = pricing.additionalAmountCop > 0L,
                 totalAmountCop = pricing.totalAmountCop,
                 roundingPolicyApplied = pricing.roundingPolicy.name,
             )
