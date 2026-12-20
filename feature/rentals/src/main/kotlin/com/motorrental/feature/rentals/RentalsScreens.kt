@@ -693,6 +693,7 @@ fun RentalGroupRoute(
                     Text("${state.rentals.size} motocicleta(s) • Total registrado: ${CopFormatter.formatWithCurrency(state.rentals.sumOf { it.totalAmountCop })}")
                     state.rentals.firstOrNull()?.let { first ->
                         Text("Inicio ${RentalTimeFormatter.formatTime(first.startedAt.toEpochMilli())} • ${first.contractedMinutes} min contratados")
+                        Text("Fin previsto ${RentalTimeFormatter.formatTime(first.plannedEndAt.toEpochMilli())}")
                     }
                 }
             }
