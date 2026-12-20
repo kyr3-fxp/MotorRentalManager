@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -60,6 +61,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +78,7 @@ import com.motorrental.core.designsystem.component.KpiMetricCard
 import com.motorrental.core.designsystem.component.SectionHeader
 import com.motorrental.core.designsystem.component.StatusPill
 import com.motorrental.core.designsystem.component.SurfaceCard
+import com.motorrental.core.designsystem.R
 import com.motorrental.core.designsystem.theme.MotorRentalTheme
 import com.motorrental.core.ui.MotorcycleThumbnail
 import com.motorrental.core.ui.toVisuals
@@ -159,6 +163,22 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    Surface(
+                        color = androidx.compose.ui.graphics.Color.White,
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, ext.cardBorder),
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.logo_motorcycle),
+                            contentDescription = "Logotipo de motocicleta",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .width(84.dp)
+                                .height(54.dp)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = state.settings.businessName,
