@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -81,6 +82,7 @@ private val DURATION_PRESETS = listOf(20, 25, 30, 40, 45, 60, 90, 120)
 fun StartRentalRoute(
     onBack: () -> Unit,
     onRentalStarted: (rentalId: String) -> Unit,
+    onRentalGroupStarted: (groupId: String) -> Unit,
     onGoToFleet: () -> Unit,
     viewModel: StartRentalViewModel = hiltViewModel(),
 ) {
@@ -92,6 +94,7 @@ fun StartRentalRoute(
         viewModel.events.collect { event ->
             when (event) {
                 is RentalNavEvent.RentalStarted -> onRentalStarted(event.rentalId)
+                is RentalNavEvent.RentalGroupStarted -> onRentalGroupStarted(event.groupId)
                 is RentalNavEvent.Error -> snackbarHostState.showSnackbar(event.message)
                 RentalNavEvent.RentalReturned -> Unit
             }
@@ -138,14 +141,23 @@ fun StartRentalRoute(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
+                OutlinedButton(
+                    onClick = viewModel::toggleGroupMode,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (state.isGroupMode) "VOLVER A ALQUILER INDIVIDUAL" else "INICIAR ALQUILER GRUPAL") }
+            }
+
+            item {
                 Text(
-                    text = "1. Selecciona una motocicleta disponible",
+                    text = if (state.isGroupMode) {
+                        "1. Selecciona las motocicletas del grupo"
+                    } else "1. Selecciona una motocicleta disponible",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
 
             items(state.availableMotorcycles, key = { it.id }) { moto ->
-                val selected = moto.id == state.selectedMotorcycleId
+                val selected = if (state.isGroupMode) moto.id in state.selectedMotorcycleIds else moto.id == state.selectedMotorcycleId
                 SurfaceCard(
                     onClick = { viewModel.selectMotorcycle(moto.id) },
                     borderColor = if (selected) ext.available else ext.cardBorder,
@@ -275,7 +287,9 @@ fun StartRentalRoute(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = state.selectedMotorcycle?.reference ?: "-",
+                            text = if (state.isGroupMode) {
+                                "${state.selectedMotorcycleIds.size} motocicleta(s)"
+                            } else state.selectedMotorcycle?.reference ?: "-",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
@@ -315,7 +329,9 @@ fun StartRentalRoute(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                         Text(
-                            text = validPrice?.let(CopFormatter::formatWithCurrency) ?: "--",
+                        text = validPrice?.let { price ->
+                            CopFormatter.formatWithCurrency(if (state.isGroupMode) price * state.selectedMotorcycleIds.size else price)
+                        } ?: "--",
                             style = MotorRentalTheme.tabularStyle(MaterialTheme.typography.headlineSmall),
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
@@ -336,7 +352,7 @@ fun StartRentalRoute(
                 Button(
                     onClick = viewModel::confirmStartRental,
                     enabled = !state.isSubmitting &&
-                        state.selectedMotorcycleId != null &&
+                        (if (state.isGroupMode) state.selectedMotorcycleIds.isNotEmpty() else state.selectedMotorcycleId != null) &&
                         state.validationError == null &&
                         state.initialPriceCop != null,
                     modifier = Modifier
@@ -351,7 +367,7 @@ fun StartRentalRoute(
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (state.isSubmitting) "INICIANDO..." else "CONFIRMAR E INICIAR ALQUILER",
+                        text = if (state.isSubmitting) "INICIANDO..." else if (state.isGroupMode) "CONFIRMAR ALQUILER GRUPAL" else "CONFIRMAR E INICIAR ALQUILER",
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -366,6 +382,7 @@ fun StartRentalRoute(
 fun ActiveRentalRoute(
     onBack: () -> Unit,
     onReturned: () -> Unit,
+    onOpenGroup: (groupId: String) -> Unit,
     viewModel: ActiveRentalViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -377,6 +394,7 @@ fun ActiveRentalRoute(
                 RentalNavEvent.RentalReturned -> onReturned()
                 is RentalNavEvent.Error -> snackbarHostState.showSnackbar(event.message)
                 is RentalNavEvent.RentalStarted -> Unit
+                is RentalNavEvent.RentalGroupStarted -> Unit
             }
         }
     }
@@ -429,6 +447,13 @@ fun ActiveRentalRoute(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            rental.groupId?.let { groupId ->
+                item {
+                    OutlinedButton(onClick = { onOpenGroup(groupId) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("VER PANEL DEL ALQUILER GRUPAL")
+                    }
+                }
+            }
             if (isOverdue) {
                 item {
                     SurfaceCard(
@@ -625,6 +650,80 @@ fun ActiveRentalRoute(
             onConfirm = viewModel::confirmReturn,
             onDismiss = viewModel::dismissReturnPreview,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RentalGroupRoute(
+    groupId: String,
+    onBack: () -> Unit,
+    viewModel: RentalGroupViewModel = hiltViewModel(),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Grupo ${groupId.take(8)}") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val activeCount = state.rentals.count { !it.isFinished }
+            item {
+                SurfaceCard {
+                    Text(
+                        text = when {
+                            state.rentals.isEmpty() -> "Grupo no encontrado"
+                            activeCount == 0 -> "COMPLETADO"
+                            activeCount < state.rentals.size -> "PARCIALMENTE DEVUELTO"
+                            else -> "ACTIVO"
+                        },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Text("${state.rentals.size} motocicleta(s) • Total registrado: ${CopFormatter.formatWithCurrency(state.rentals.sumOf { it.totalAmountCop })}")
+                    state.rentals.firstOrNull()?.let { first ->
+                        Text("Inicio ${RentalTimeFormatter.formatTime(first.startedAt.toEpochMilli())} • ${first.contractedMinutes} min contratados")
+                    }
+                }
+            }
+            items(state.rentals, key = { it.id }) { rental ->
+                val active = !rental.isFinished
+                val overdue = active && !state.now.isBefore(rental.plannedEndAt)
+                SurfaceCard {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(rental.motorcycleReferenceSnapshot, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                            Text(if (active) {
+                                if (overdue) "VENCIDA • ${((state.now.toEpochMilli() - rental.plannedEndAt.toEpochMilli()).coerceAtLeast(0L) / 60_000L)} min excedidos"
+                                else "ALQUILADA • ${((rental.plannedEndAt.toEpochMilli() - state.now.toEpochMilli()).coerceAtLeast(0L) / 60_000L)} min restantes"
+                            } else "DEVUELTA • ${RentalTimeFormatter.formatTime(rental.returnedAt!!.toEpochMilli())}")
+                            Text("Base ${CopFormatter.formatWithCurrency(rental.initialAmountCop)} • Adicional ${CopFormatter.formatWithCurrency(rental.additionalAmountCop)} • Total ${CopFormatter.formatWithCurrency(rental.totalAmountCop)}")
+                        }
+                        if (active) {
+                            Button(onClick = { viewModel.requestReturn(rental.id) }) { Text("CONFIRMAR DEVOLUCIÓN") }
+                        }
+                    }
+                }
+            }
+        }
+        state.pendingReturnSummary?.let { summary ->
+            ReturnConfirmationDialog(
+                summary = summary,
+                isSubmitting = state.isSubmitting,
+                onConfirm = viewModel::confirmReturn,
+                onDismiss = viewModel::dismissReturn,
+            )
+        }
     }
 }
 

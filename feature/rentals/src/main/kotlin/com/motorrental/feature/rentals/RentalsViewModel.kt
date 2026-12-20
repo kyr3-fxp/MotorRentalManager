@@ -19,6 +19,8 @@ import com.motorrental.domain.usecase.ObserveRentalByIdUseCase
 import com.motorrental.domain.usecase.ObserveSettingsUseCase
 import com.motorrental.domain.usecase.PreviewReturnSummaryUseCase
 import com.motorrental.domain.usecase.StartRentalUseCase
+import com.motorrental.domain.usecase.StartRentalGroupUseCase
+import com.motorrental.domain.usecase.ObserveRentalGroupUseCase
 import com.motorrental.domain.usecase.SyncOverdueRentalsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -46,6 +48,8 @@ data class StartRentalUiState(
     val validationError: String? = null,
     val now: Instant = Instant.now(),
     val isSubmitting: Boolean = false,
+    val isGroupMode: Boolean = false,
+    val selectedMotorcycleIds: Set<String> = emptySet(),
 ) {
     val selectedMotorcycle: Motorcycle?
         get() = availableMotorcycles.firstOrNull { it.id == selectedMotorcycleId }
@@ -53,6 +57,7 @@ data class StartRentalUiState(
 
 sealed interface RentalNavEvent {
     data class RentalStarted(val rentalId: String) : RentalNavEvent
+    data class RentalGroupStarted(val groupId: String) : RentalNavEvent
     data object RentalReturned : RentalNavEvent
     data class Error(val message: String) : RentalNavEvent
 }
@@ -63,11 +68,13 @@ class StartRentalViewModel @Inject constructor(
     observeMotorcyclesUseCase: ObserveMotorcyclesUseCase,
     private val calculateRentalPriceUseCase: CalculateRentalPriceUseCase,
     private val startRentalUseCase: StartRentalUseCase,
+    private val startRentalGroupUseCase: StartRentalGroupUseCase,
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
     private val preselectedId: String? = savedStateHandle["preselectedMotorcycleId"]
-    private val selectedMotorcycleId = MutableStateFlow<String?>(preselectedId)
+    private data class Selection(val singleId: String?, val groupIds: Set<String> = emptySet(), val groupMode: Boolean = false)
+    private val selection = MutableStateFlow(Selection(preselectedId))
     private val durationText = MutableStateFlow("20")
     private val isSubmitting = MutableStateFlow(false)
     private val submitMutex = Mutex()
@@ -84,14 +91,15 @@ class StartRentalViewModel @Inject constructor(
 
     val uiState: StateFlow<StartRentalUiState> = combine(
         observeMotorcyclesUseCase(includeInactive = false),
-        selectedMotorcycleId,
+        selection,
         durationText,
         clockFlow,
         isSubmitting,
-    ) { allMotos, selectedId, text, now, submitting ->
+    ) { allMotos, selected, text, now, submitting ->
         val available = allMotos.filter { it.status == MotorcycleStatus.AVAILABLE }
-        val effectiveSelected = selectedId?.takeIf { id -> available.any { it.id == id } }
+        val effectiveSelected = selected.singleId?.takeIf { id -> available.any { it.id == id } }
             ?: available.firstOrNull()?.id
+        val validGroupIds = selected.groupIds.intersect(available.map { it.id }.toSet())
 
         val parsed = text.toIntOrNull()
         val priceResult = if (parsed != null) calculateRentalPriceUseCase.initialPriceCop(parsed) else null
@@ -112,6 +120,8 @@ class StartRentalViewModel @Inject constructor(
             validationError = error,
             now = now,
             isSubmitting = submitting,
+            isGroupMode = selected.groupMode,
+            selectedMotorcycleIds = validGroupIds,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -120,7 +130,18 @@ class StartRentalViewModel @Inject constructor(
     )
 
     fun selectMotorcycle(id: String) {
-        selectedMotorcycleId.value = id
+        val current = selection.value
+        selection.value = if (current.groupMode) current.copy(
+            groupIds = if (id in current.groupIds) current.groupIds - id else current.groupIds + id,
+        ) else current.copy(singleId = id)
+    }
+
+    fun toggleGroupMode() {
+        val current = selection.value
+        selection.value = current.copy(
+            groupMode = !current.groupMode,
+            groupIds = if (!current.groupMode) current.singleId?.let(::setOf) ?: emptySet() else emptySet(),
+        )
     }
 
     fun selectPresetDuration(minutes: Int) {
@@ -145,7 +166,11 @@ class StartRentalViewModel @Inject constructor(
     fun confirmStartRental() {
         val snapshot = uiState.value
         val motoId = snapshot.selectedMotorcycleId
-        if (motoId.isNullOrBlank()) {
+        if (snapshot.isGroupMode && snapshot.selectedMotorcycleIds.isEmpty()) {
+            _events.tryEmit(RentalNavEvent.Error("Selecciona al menos una motocicleta para el grupo."))
+            return
+        }
+        if (!snapshot.isGroupMode && motoId.isNullOrBlank()) {
             _events.tryEmit(RentalNavEvent.Error("No hay motocicletas disponibles."))
             return
         }
@@ -158,15 +183,68 @@ class StartRentalViewModel @Inject constructor(
         viewModelScope.launch {
             isSubmitting.value = true
             try {
-                when (val result = startRentalUseCase(motoId, snapshot.durationMinutes)) {
-                    is AppResult.Success -> _events.tryEmit(RentalNavEvent.RentalStarted(result.data.id))
-                    is AppResult.Error -> _events.tryEmit(RentalNavEvent.Error(result.error.message))
+                if (snapshot.isGroupMode) {
+                    when (val result = startRentalGroupUseCase(snapshot.selectedMotorcycleIds.toList(), snapshot.durationMinutes)) {
+                        is AppResult.Success -> _events.tryEmit(RentalNavEvent.RentalGroupStarted(result.data.first().groupId!!))
+                        is AppResult.Error -> _events.tryEmit(RentalNavEvent.Error(result.error.message))
+                    }
+                } else {
+                    when (val result = startRentalUseCase(motoId!!, snapshot.durationMinutes)) {
+                        is AppResult.Success -> _events.tryEmit(RentalNavEvent.RentalStarted(result.data.id))
+                        is AppResult.Error -> _events.tryEmit(RentalNavEvent.Error(result.error.message))
+                    }
                 }
             } finally {
                 isSubmitting.value = false
                 submitMutex.unlock()
             }
         }
+    }
+}
+
+data class RentalGroupUiState(
+    val rentals: List<Rental> = emptyList(),
+    val now: Instant = Instant.now(),
+    val pendingReturnSummary: ReturnSummary? = null,
+    val isSubmitting: Boolean = false,
+)
+
+@HiltViewModel
+class RentalGroupViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    observeRentalGroupUseCase: ObserveRentalGroupUseCase,
+    private val previewReturnSummaryUseCase: PreviewReturnSummaryUseCase,
+    private val confirmReturnUseCase: ConfirmReturnUseCase,
+    private val timeProvider: TimeProvider,
+) : ViewModel() {
+    private val groupId: String = checkNotNull(savedStateHandle["groupId"])
+    private val pending = MutableStateFlow<ReturnSummary?>(null)
+    private val isSubmitting = MutableStateFlow(false)
+    private val clockFlow = flow {
+        while (true) { emit(timeProvider.nowInstant()); delay(1_000L) }
+    }
+    val uiState: StateFlow<RentalGroupUiState> = combine(
+        observeRentalGroupUseCase(groupId), clockFlow, pending, isSubmitting,
+    ) { rentals, now, summary, submitting ->
+        RentalGroupUiState(rentals, now, summary, submitting)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), RentalGroupUiState())
+
+    fun requestReturn(rentalId: String) = viewModelScope.launch {
+        when (val result = previewReturnSummaryUseCase(rentalId, timeProvider.nowInstant())) {
+            is AppResult.Success -> pending.value = result.data
+            is AppResult.Error -> Unit
+        }
+    }
+    fun dismissReturn() { pending.value = null }
+    fun confirmReturn(pricing: PricingBreakdown) = viewModelScope.launch {
+        val summary = pending.value ?: return@launch
+        isSubmitting.value = true
+        try {
+            when (confirmReturnUseCase(summary.rental.id, summary.returnedAt, pricing)) {
+                is AppResult.Success -> pending.value = null
+                is AppResult.Error -> Unit
+            }
+        } finally { isSubmitting.value = false }
     }
 }
 

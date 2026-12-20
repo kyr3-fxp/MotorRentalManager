@@ -23,6 +23,7 @@ import com.motorrental.domain.usecase.ConfirmReturnUseCase
 import com.motorrental.domain.usecase.ObserveDashboardUseCase
 import com.motorrental.domain.usecase.ObserveReportsUseCase
 import com.motorrental.domain.usecase.StartRentalUseCase
+import com.motorrental.domain.usecase.StartRentalGroupUseCase
 import com.motorrental.domain.usecase.SyncOverdueRentalsUseCase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,6 +145,33 @@ class RentalBusinessRulesTest {
             return AppResult.Success(r)
         }
 
+        override suspend fun startRentalGroupTransaction(
+            groupId: String,
+            motorcycleIds: List<String>,
+            startedAt: Instant,
+            contractedMinutes: Int,
+            plannedEndAt: Instant,
+            initialAmountCop: Long,
+        ): AppResult<List<Rental>> {
+            val selected = motorcycleIds.mapNotNull { motos.value[it] }
+            if (selected.size != motorcycleIds.size || selected.any { it.status != MotorcycleStatus.AVAILABLE }) {
+                return AppResult.Error(AppError.Conflict("No disponible"))
+            }
+            val list = selected.map { m ->
+                Rental(
+                    id = java.util.UUID.randomUUID().toString(), motorcycleId = m.id,
+                    motorcycleReferenceSnapshot = m.reference, motorcycleColorNameSnapshot = m.colorName,
+                    motorcycleColorHexSnapshot = m.colorHex, startedAt = startedAt,
+                    contractedMinutes = contractedMinutes, plannedEndAt = plannedEndAt,
+                    initialAmountCop = initialAmountCop, totalAmountCop = initialAmountCop,
+                    groupId = groupId, status = RentalStatus.ACTIVE,
+                )
+            }
+            rentals.update { it + list.associateBy(Rental::id) }
+            motos.update { it + selected.associate { m -> m.id to m.copy(status = MotorcycleStatus.RENTED) } }
+            return AppResult.Success(list)
+        }
+
         override suspend fun confirmReturnTransaction(
             rentalId: String,
             returnedAt: Instant,
@@ -215,6 +243,33 @@ class RentalBusinessRulesTest {
 
         val duplicate = startUseCase("m1", 30, rentalId = "r2")
         assertTrue(duplicate is AppResult.Error)
+    }
+
+    @Test
+    fun `group starts simultaneously and returning one motorcycle leaves the other rented`() = runTest {
+        val clock = TestClock(Instant.parse("2026-12-18T15:00:00Z"))
+        val store = MemoryStore(listOf(sampleMoto("m1"), sampleMoto("m2").copy(reference = "Azul 2")))
+        val settings = MemorySettings()
+        val scheduler = RecordingScheduler()
+        val calculator = RentalPricingCalculator()
+        val started = StartRentalGroupUseCase(store, settings, calculator, clock, scheduler, NoOpLogger())(
+            listOf("m1", "m2"), 20,
+        )
+        assertTrue(started is AppResult.Success)
+        val rentals = (started as AppResult.Success).data
+        assertEquals(2, rentals.size)
+        assertEquals(rentals[0].startedAt, rentals[1].startedAt)
+        assertEquals(rentals[0].plannedEndAt, rentals[1].plannedEndAt)
+        assertEquals(rentals[0].groupId, rentals[1].groupId)
+
+        clock.current = clock.current.plusSeconds(25 * 60L)
+        val returned = ConfirmReturnUseCase(store, settings, calculator, clock, scheduler, NoOpLogger())(
+            rentals.first().id, clock.current,
+        )
+        assertTrue(returned is AppResult.Success)
+        assertEquals(MotorcycleStatus.AVAILABLE, store.getMotorcycleById("m1")?.status)
+        assertEquals(MotorcycleStatus.RENTED, store.getMotorcycleById("m2")?.status)
+        assertEquals(RentalStatus.ACTIVE, store.getRentalById(rentals.last().id)?.status)
     }
 
     @Test

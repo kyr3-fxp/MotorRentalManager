@@ -46,6 +46,15 @@ interface RentalRepository {
         initialAmountCop: Long,
     ): AppResult<Rental>
 
+    suspend fun startRentalGroupTransaction(
+        groupId: String,
+        motorcycleIds: List<String>,
+        startedAt: Instant,
+        contractedMinutes: Int,
+        plannedEndAt: Instant,
+        initialAmountCop: Long,
+    ): AppResult<List<Rental>>
+
     /**
      * Atomically finalizes an ACTIVE/OVERDUE rental with the calculated return pricing
      * and transitions its motorcycle back to AVAILABLE.

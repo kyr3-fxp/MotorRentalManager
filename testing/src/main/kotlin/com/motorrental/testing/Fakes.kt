@@ -181,6 +181,33 @@ class InMemoryFleetAndRentalStore(
         return AppResult.Success(rental)
     }
 
+    override suspend fun startRentalGroupTransaction(
+        groupId: String,
+        motorcycleIds: List<String>,
+        startedAt: Instant,
+        contractedMinutes: Int,
+        plannedEndAt: Instant,
+        initialAmountCop: Long,
+    ): AppResult<List<Rental>> {
+        val selected = motorcycleIds.mapNotNull { motorcycles.value[it] }
+        if (selected.size != motorcycleIds.size || selected.any { it.status != MotorcycleStatus.AVAILABLE }) {
+            return AppResult.Error(AppError.Conflict("Hay motos no disponibles."))
+        }
+        val started = selected.map { moto ->
+            Rental(
+                id = java.util.UUID.randomUUID().toString(), motorcycleId = moto.id,
+                motorcycleReferenceSnapshot = moto.reference, motorcycleColorNameSnapshot = moto.colorName,
+                motorcycleColorHexSnapshot = moto.colorHex, startedAt = startedAt,
+                contractedMinutes = contractedMinutes, plannedEndAt = plannedEndAt,
+                initialAmountCop = initialAmountCop, totalAmountCop = initialAmountCop,
+                groupId = groupId, status = RentalStatus.ACTIVE,
+            )
+        }
+        rentals.update { current -> current + started.associateBy { it.id } }
+        motorcycles.update { current -> current + selected.associate { it.id to it.copy(status = MotorcycleStatus.RENTED) } }
+        return AppResult.Success(started)
+    }
+
     override suspend fun confirmReturnTransaction(
         rentalId: String,
         returnedAt: Instant,

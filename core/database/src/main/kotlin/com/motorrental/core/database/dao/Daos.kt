@@ -8,6 +8,7 @@ import androidx.room.Update
 import com.motorrental.core.database.entity.AppLogEntity
 import com.motorrental.core.database.entity.MotorcycleEntity
 import com.motorrental.core.database.entity.RentalEntity
+import com.motorrental.core.database.entity.RentalGroupEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -42,6 +43,12 @@ interface MotorcycleDao {
 
 @Dao
 interface RentalDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertGroup(group: RentalGroupEntity)
+
+    @Query("UPDATE rental_groups SET status = :status WHERE id = :groupId")
+    suspend fun updateGroupStatus(groupId: String, status: String): Int
+
     @Query("SELECT * FROM rentals WHERE status IN ('ACTIVE', 'OVERDUE') ORDER BY plannedEndAt ASC")
     fun observeActive(): Flow<List<RentalEntity>>
 
@@ -66,8 +73,14 @@ interface RentalDao {
     )
     suspend fun getActiveForMotorcycle(motorcycleId: String): RentalEntity?
 
+    @Query("SELECT * FROM rentals WHERE groupId = :groupId AND status IN ('ACTIVE', 'OVERDUE') LIMIT 1")
+    suspend fun getActiveForGroup(groupId: String): RentalEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: RentalEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAll(entities: List<RentalEntity>)
 
     @Query(
         "UPDATE rentals SET " +

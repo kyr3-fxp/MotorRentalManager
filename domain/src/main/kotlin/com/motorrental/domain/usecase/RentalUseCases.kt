@@ -13,6 +13,7 @@ import com.motorrental.domain.repository.RentalAlertScheduler
 import com.motorrental.domain.repository.RentalRepository
 import com.motorrental.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
@@ -109,6 +110,50 @@ class StartRentalUseCase @Inject constructor(
         }
         return result
     }
+}
+
+class StartRentalGroupUseCase @Inject constructor(
+    private val rentalRepository: RentalRepository,
+    private val settingsRepository: SettingsRepository,
+    private val calculator: RentalPricingCalculator,
+    private val timeProvider: TimeProvider,
+    private val alertScheduler: RentalAlertScheduler,
+    private val logger: AppLogger,
+) {
+    suspend operator fun invoke(motorcycleIds: List<String>, contractedMinutes: Int): AppResult<List<Rental>> {
+        if (motorcycleIds.isEmpty()) {
+            return AppResult.Error(AppError.Validation("Selecciona al menos una motocicleta."))
+        }
+        if (!calculator.validateContractedDuration(contractedMinutes)) {
+            return AppResult.Error(AppError.Validation("La duración del alquiler no es válida."))
+        }
+        val startedAt = timeProvider.nowInstant()
+        val plannedEndAt = calculator.calculatePlannedEndAt(startedAt, contractedMinutes)
+        val result = rentalRepository.startRentalGroupTransaction(
+            groupId = UUID.randomUUID().toString(),
+            motorcycleIds = motorcycleIds,
+            startedAt = startedAt,
+            contractedMinutes = contractedMinutes,
+            plannedEndAt = plannedEndAt,
+            initialAmountCop = calculator.calculateInitialAmountCop(contractedMinutes),
+        )
+        if (result is AppResult.Success) {
+            if (settingsRepository.getSettings().notificationsEnabled) {
+                result.data.forEach { rental ->
+                    alertScheduler.scheduleExpiryAlert(rental.id, rental.motorcycleReferenceSnapshot, rental.plannedEndAt)
+                }
+            }
+            logger.info("RentalGroup", "Alquiler grupal iniciado", "groupId=${result.data.first().groupId}, motos=${result.data.size}")
+        }
+        return result
+    }
+}
+
+class ObserveRentalGroupUseCase @Inject constructor(
+    private val rentalRepository: RentalRepository,
+) {
+    operator fun invoke(groupId: String): Flow<List<Rental>> =
+        rentalRepository.observeAllRentals().map { rentals -> rentals.filter { it.groupId == groupId } }
 }
 
 class PreviewReturnSummaryUseCase @Inject constructor(
@@ -236,4 +281,10 @@ class ObserveRentalByIdUseCase @Inject constructor(
     private val rentalRepository: RentalRepository,
 ) {
     operator fun invoke(rentalId: String): Flow<Rental?> = rentalRepository.observeRentalById(rentalId)
+}
+
+class ObserveAllRentalsUseCase @Inject constructor(
+    private val rentalRepository: RentalRepository,
+) {
+    operator fun invoke(): Flow<List<Rental>> = rentalRepository.observeAllRentals()
 }

@@ -37,6 +37,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.motorrental.core.designsystem.theme.MotorRentalAppTheme
 import com.motorrental.core.navigation.AppRoute
 import com.motorrental.domain.model.ThemeMode
@@ -47,6 +48,7 @@ import com.motorrental.feature.motorcycles.MotorcycleDetailRoute
 import com.motorrental.feature.motorcycles.MotorcyclesRoute
 import com.motorrental.feature.rentals.ActiveRentalRoute
 import com.motorrental.feature.rentals.StartRentalRoute
+import com.motorrental.feature.rentals.RentalGroupRoute
 import com.motorrental.feature.reports.ReportsRoute
 import com.motorrental.feature.settings.SettingsRoute
 import dagger.hilt.android.AndroidEntryPoint
@@ -207,6 +209,11 @@ fun MotorRentalApp() {
                                     popUpTo<AppRoute.StartRental> { inclusive = true }
                                 }
                             },
+                            onRentalGroupStarted = { groupId ->
+                                navController.navigate(AppRoute.RentalGroup(groupId)) {
+                                    popUpTo<AppRoute.StartRental> { inclusive = true }
+                                }
+                            },
                             onGoToFleet = {
                                 navController.popBackStack()
                                 navigateTopLevel(AppRoute.Motorcycles)
@@ -214,9 +221,15 @@ fun MotorRentalApp() {
                         )
                     }
 
+                    composable<AppRoute.RentalGroup> { entry ->
+                        val route = entry.toRoute<AppRoute.RentalGroup>()
+                        RentalGroupRoute(groupId = route.groupId, onBack = { navController.popBackStack() })
+                    }
+
                     composable<AppRoute.ActiveRental> {
                         ActiveRentalRoute(
                             onBack = { navController.popBackStack() },
+                            onOpenGroup = { groupId -> navController.navigate(AppRoute.RentalGroup(groupId)) },
                             onReturned = {
                                 navController.popBackStack(AppRoute.Dashboard, inclusive = false)
                             },

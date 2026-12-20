@@ -28,5 +28,8 @@ sealed interface AppRoute {
     data class ActiveRental(val rentalId: String) : AppRoute
 
     @Serializable
+    data class RentalGroup(val groupId: String) : AppRoute
+
+    @Serializable
     data class MotorcycleDetail(val motorcycleId: String) : AppRoute
 }

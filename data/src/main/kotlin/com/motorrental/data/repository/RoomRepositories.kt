@@ -13,6 +13,7 @@ import com.motorrental.core.database.dao.MotorcycleDao
 import com.motorrental.core.database.dao.RentalDao
 import com.motorrental.core.database.entity.AppLogEntity
 import com.motorrental.core.database.entity.RentalEntity
+import com.motorrental.core.database.entity.RentalGroupEntity
 import com.motorrental.data.mapper.toDomain
 import com.motorrental.data.mapper.toEntity
 import com.motorrental.domain.model.AppLogEntry
@@ -144,6 +145,73 @@ class RoomRentalRepository @Inject constructor(
     override suspend fun getActiveRentalForMotorcycle(motorcycleId: String): Rental? =
         rentalDao.getActiveForMotorcycle(motorcycleId)?.toDomain()
 
+    override suspend fun startRentalGroupTransaction(
+        groupId: String,
+        motorcycleIds: List<String>,
+        startedAt: Instant,
+        contractedMinutes: Int,
+        plannedEndAt: Instant,
+        initialAmountCop: Long,
+    ): AppResult<List<Rental>> = try {
+        database.withTransaction {
+            val ids = motorcycleIds.distinct()
+            if (ids.isEmpty() || ids.size != motorcycleIds.size) {
+                return@withTransaction AppResult.Error(AppError.Validation("Selecciona al menos una moto sin repetirla."))
+            }
+            val motorcycles = ids.map { id ->
+                motorcycleDao.getById(id) ?: return@withTransaction AppResult.Error(
+                    AppError.NotFound("No se encontró una de las motocicletas seleccionadas."),
+                )
+            }
+            val unavailable = motorcycles.firstOrNull { !it.isActive || it.status != MotorcycleStatus.AVAILABLE.name }
+            if (unavailable != null) {
+                return@withTransaction AppResult.Error(
+                    AppError.Conflict("La motocicleta ${unavailable.reference} ya no está disponible."),
+                )
+            }
+            if (ids.any { rentalDao.getActiveForMotorcycle(it) != null }) {
+                return@withTransaction AppResult.Error(
+                    AppError.Conflict("Una motocicleta seleccionada ya tiene un alquiler activo."),
+                )
+            }
+
+            rentalDao.insertGroup(
+                RentalGroupEntity(
+                    id = groupId,
+                    startedAt = startedAt.toEpochMilli(),
+                    contractedMinutes = contractedMinutes,
+                    plannedEndAt = plannedEndAt.toEpochMilli(),
+                    status = "ACTIVE",
+                ),
+            )
+            val entities = motorcycles.map { moto ->
+                RentalEntity(
+                    id = java.util.UUID.randomUUID().toString(),
+                    motorcycleId = moto.id,
+                    motorcycleReferenceSnapshot = moto.reference,
+                    motorcycleColorNameSnapshot = moto.colorName,
+                    motorcycleColorHexSnapshot = moto.colorHex,
+                    startedAt = startedAt.toEpochMilli(),
+                    contractedMinutes = contractedMinutes,
+                    plannedEndAt = plannedEndAt.toEpochMilli(),
+                    initialAmountCop = initialAmountCop,
+                    totalAmountCop = initialAmountCop,
+                    groupId = groupId,
+                    status = RentalStatus.ACTIVE.name,
+                )
+            }
+            rentalDao.insertAll(entities)
+            motorcycles.forEach { moto ->
+                motorcycleDao.updateStatus(moto.id, MotorcycleStatus.RENTED.name, startedAt.toEpochMilli())
+            }
+            AppResult.Success(entities.map { it.toDomain() })
+        }
+    } catch (e: SQLiteConstraintException) {
+        AppResult.Error(AppError.Conflict("Una motocicleta del grupo dejó de estar disponible."))
+    } catch (t: Throwable) {
+        AppResult.Error(AppError.Persistence(t.message ?: "No se pudo iniciar el alquiler grupal.", t))
+    }
+
     override suspend fun startRentalTransaction(
         rentalId: String,
         motorcycleId: String,
@@ -243,6 +311,10 @@ class RoomRentalRepository @Inject constructor(
                 status = MotorcycleStatus.AVAILABLE.name,
                 updatedAt = returnedAt.toEpochMilli(),
             )
+            existing.groupId?.let { groupId ->
+                val remaining = rentalDao.getActiveForGroup(groupId)
+                rentalDao.updateGroupStatus(groupId, if (remaining == null) "COMPLETED" else "PARTIALLY_RETURNED")
+            }
             val updated = rentalDao.getById(rentalId)
                 ?: return@withTransaction AppResult.Error(
                     AppError.Persistence("Error al recuperar el alquiler finalizado."),

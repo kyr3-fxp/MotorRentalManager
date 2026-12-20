@@ -5,20 +5,26 @@ import androidx.lifecycle.viewModelScope
 import com.motorrental.core.common.TimeProvider
 import com.motorrental.domain.model.ReportPeriod
 import com.motorrental.domain.model.ReportStats
+import com.motorrental.domain.model.Rental
+import com.motorrental.domain.usecase.ObserveAllRentalsUseCase
 import com.motorrental.domain.usecase.ObserveReportsUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import java.time.LocalDate
 import javax.inject.Inject
 
 @HiltViewModel
 class ReportsViewModel @Inject constructor(
     observeReportsUseCase: ObserveReportsUseCase,
+    observeAllRentalsUseCase: ObserveAllRentalsUseCase,
     timeProvider: TimeProvider,
 ) : ViewModel() {
+
+    val allRentals: StateFlow<List<Rental>> = observeAllRentalsUseCase()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private val queryFlow = MutableStateFlow(ObserveReportsUseCase.ReportQuery(period = ReportPeriod.WEEK))
 

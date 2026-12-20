@@ -1,5 +1,7 @@
 package com.motorrental.feature.reports
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -36,6 +38,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +49,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +63,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.motorrental.core.common.CopFormatter
@@ -73,6 +80,10 @@ import com.motorrental.domain.model.MotorcycleStatus
 import com.motorrental.domain.model.ReportPeriod
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.ZoneId
+import kotlinx.coroutines.launch
+import android.content.Intent
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,12 +92,67 @@ fun ReportsRoute(
     viewModel: ReportsViewModel = hiltViewModel(),
 ) {
     val stats by viewModel.uiState.collectAsStateWithLifecycle()
+    val allRentals by viewModel.allRentals.collectAsStateWithLifecycle()
     var showDatePicker by remember { mutableStateOf(false) }
+    var allHistory by remember { mutableStateOf(false) }
+    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    fun save(uri: android.net.Uri?) {
+        if (uri != null) scope.launch {
+            runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(pendingBytes ?: byteArrayOf()) } }
+                .onFailure { snackbar.showSnackbar("No se pudo guardar el archivo: ${it.message}") }
+        }
+    }
+    val csvSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv"), ::save)
+    val xlsxSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), ::save)
+    val pdfSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf"), ::save)
+    val zone = remember { ZoneId.systemDefault() }
+    fun makeExport(kind: String): Pair<ByteArray, String> {
+        val selected = if (allHistory) allRentals.sortedBy { it.startedAt }
+        else ReportFileGenerator.filterByStartDate(allRentals, stats.startDate, stats.endDate, zone)
+        val bytes = when (kind) {
+            "csv" -> ReportFileGenerator.csv(selected, zone)
+            "xlsx" -> ReportFileGenerator.xlsx(selected, zone)
+            else -> ReportFileGenerator.pdf(selected, zone)
+        }
+        val base = if (allHistory) "historial_completo" else "reporte_${stats.startDate}_${stats.endDate}"
+        return bytes to "$base.$kind"
+    }
+    fun export(kind: String) {
+        val (bytes, name) = makeExport(kind)
+        pendingBytes = bytes
+        when (kind) {
+            "csv" -> csvSaver.launch(name)
+            "xlsx" -> xlsxSaver.launch(name)
+            else -> pdfSaver.launch(name)
+        }
+    }
+    fun share(kind: String) {
+        runCatching {
+            val (bytes, name) = makeExport(kind)
+            val directory = File(context.cacheDir, "reports").apply { mkdirs() }
+            val file = File(directory, name).apply { writeBytes(bytes) }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val mime = when (kind) {
+                "csv" -> "text/csv"
+                "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                else -> "application/pdf"
+            }
+            context.startActivity(Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                "Compartir reporte",
+            ))
+        }.onFailure { scope.launch { snackbar.showSnackbar("No se pudo compartir el archivo: ${it.message}") } }
+    }
     val ext = MotorRentalTheme.extendedColors
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -162,11 +228,41 @@ fun ReportsRoute(
                                 if (period == ReportPeriod.CUSTOM) {
                                     showDatePicker = true
                                 } else {
+                                    allHistory = false
                                     viewModel.selectPeriod(period)
                                 }
                             },
                             label = { Text(label) },
                         )
+                    }
+                }
+            }
+
+            item {
+                SurfaceCard {
+                    SectionHeader(
+                        title = "Reportes y exportaciones",
+                        subtitle = "Descarga datos reales guardados en Room",
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { allHistory = false; showDatePicker = true }) { Text("Seleccionar día o rango") }
+                        TextButton(onClick = { allHistory = true }) { Text("Historial completo") }
+                    }
+                    val selectedCount = if (allHistory) allRentals.size else
+                        ReportFileGenerator.filterByStartDate(allRentals, stats.startDate, stats.endDate, zone).size
+                    Text(
+                        text = "$selectedCount alquiler(es) • ${if (allHistory) "Todo el historial" else "${stats.startDate} a ${stats.endDate}"}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { export("xlsx") }) { Text("Excel (.xlsx)") }
+                        TextButton(onClick = { export("pdf") }) { Text("PDF") }
+                        TextButton(onClick = { export("csv") }) { Text("CSV") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { share("xlsx") }) { Text("Compartir Excel") }
+                        TextButton(onClick = { share("pdf") }) { Text("Compartir PDF") }
+                        TextButton(onClick = { share("csv") }) { Text("Compartir CSV") }
                     }
                 }
             }
@@ -339,6 +435,7 @@ fun ReportsRoute(
                         val s = pickerState.selectedStartDateMillis
                         val e = pickerState.selectedEndDateMillis ?: s
                         if (s != null && e != null) {
+                            allHistory = false
                             viewModel.setCustomRange(
                                 start = Instant.ofEpochMilli(s).atZone(ZoneOffset.UTC).toLocalDate(),
                                 end = Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate(),
